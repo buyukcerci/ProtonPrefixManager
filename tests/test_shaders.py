@@ -239,7 +239,10 @@ def test_rejects_symlinked_record_path(tmp_path: Path, trash_calls: list[Path]) 
 def test_rejects_identity_mismatch_after_swap(tmp_path: Path, trash_calls: list[Path]) -> None:
     lib = _library(tmp_path)
     cache = _cache(lib, 480)
-    cache.path.rmdir()
+    # Keep the original directory alive under another name while the new one
+    # is created, so the filesystem cannot hand the freed inode straight back
+    # (tmpfs and ext4 often do after a plain rmdir + mkdir).
+    cache.path.rename(cache.path.with_name("480-old"))
     cache.path.mkdir()  # same name, new inode
     results = delete_shader_caches([cache], [lib])
     assert results[0].reject_reason is RejectReason.IDENTITY_MISMATCH
