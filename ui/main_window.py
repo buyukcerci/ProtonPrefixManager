@@ -556,6 +556,20 @@ class MainWindow(QMainWindow):
         if auto_start:
             self.refresh()
 
+    def _save_config(self) -> None:
+        """Persist the config, reporting instead of raising on failure.
+
+        A full disk or an unwritable config directory must not abort the
+        caller halfway: _on_deletion_finished, for one, would otherwise
+        leave the busy flag set and lock every delete button and Refresh
+        until restart. Settings and cached sizes stay in memory either way.
+        """
+        try:
+            save_config(self._config)
+        except OSError as exc:
+            _logger.warning("could not save settings: %s", exc)
+            self._status.showMessage(f"Could not save settings: {exc.strerror or exc}", 10000)
+
     def _update_warning_indicator(self) -> None:
         lines: list[str] = []
         for disc_err in self._discovery_errors:
@@ -972,7 +986,7 @@ class MainWindow(QMainWindow):
         ]
         self._update_type_summary()
         self._apply_filters()
-        save_config(self._config)
+        self._save_config()
 
     def _on_search_text_changed(self, text: str) -> None:
         self._search_text = text.strip()
@@ -1062,7 +1076,7 @@ class MainWindow(QMainWindow):
                     result.prefix,
                     key=self._cache_key_for(result.prefix),
                 )
-        save_config(self._config)
+        self._save_config()
         self._deleting = False
         self._update_busy_state()
         self._status.clearMessage()
@@ -1113,7 +1127,7 @@ class MainWindow(QMainWindow):
         self._config.custom_roots = dialog.custom_roots()
         self._config.font_family = dialog.font_family()
         self._config.font_size = dialog.font_size()
-        save_config(self._config)
+        self._save_config()
         self._apply_window_font()
         self.refresh()
 
@@ -1227,11 +1241,11 @@ class MainWindow(QMainWindow):
 
         if not result.roots:
             if not has_discovery_crash:
-                save_config(self._config)
+                self._save_config()
             self._show_message(_NO_ROOTS_TEXT, locate=True)
             return
         if not store.prefixes:
-            save_config(self._config)
+            self._save_config()
             self._show_message(_NO_PREFIXES_TEXT)
             return
         self._apply_sort()
@@ -1243,7 +1257,7 @@ class MainWindow(QMainWindow):
             and refresh_needed(self._config.size_cache, prefix, key=self._cache_key_for(prefix))
         ]
         if not pending:
-            save_config(self._config)
+            self._save_config()
             return
         self._scan_total = len(pending)
         self._update_progress_text()
@@ -1321,7 +1335,7 @@ class MainWindow(QMainWindow):
             self._status.clearMessage()
         if self._warning_count:
             self._status.showMessage(f"warnings: {self._warning_count}", 5000)
-        save_config(self._config)
+        self._save_config()
 
     def _on_tool_sized(self, payload: object, epoch: int) -> None:
         if epoch != self._epoch or not isinstance(payload, tuple) or len(payload) != 3:
@@ -1419,7 +1433,7 @@ class MainWindow(QMainWindow):
         self._config.sort_ascending = not self._sort_descending
         self._apply_initial_sort_indicator()
         self._apply_sort()
-        save_config(self._config)
+        self._save_config()
 
     def _on_header_toggle(self) -> None:
         self._model.toggle_visible_selection()
@@ -1436,7 +1450,7 @@ class MainWindow(QMainWindow):
             action.setChecked(prefix_type in self._filter_types)
             action.blockSignals(False)
         self._update_type_summary()
-        save_config(self._config)
+        self._save_config()
 
     def _set_page(self, index: int) -> None:
         """Switch between the Overview, Prefixes, and Tools tabs."""
