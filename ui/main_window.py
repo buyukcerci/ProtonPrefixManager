@@ -1246,7 +1246,13 @@ class MainWindow(QMainWindow):
             return
         if not store.prefixes:
             self._save_config()
-            self._show_message(_NO_PREFIXES_TEXT)
+            # Tools and shader caches can exist without any prefix (native
+            # games only, or after deleting the last prefix), so keep the
+            # tabs reachable and explain the empty list on the Prefixes tab.
+            self._apply_sort()
+            self._show_inner_message(_NO_PREFIXES_TEXT)
+            self._inner_stack.setCurrentIndex(_INNER_PAGE_MESSAGE)
+            self._stack.setCurrentIndex(_PAGE_CONTENT)
             return
         self._apply_sort()
 
