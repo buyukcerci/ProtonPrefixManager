@@ -1622,6 +1622,14 @@ class MainWindow(QMainWindow):
         return tool or None
 
     def closeEvent(self, event) -> None:
+        # Quitting mid-batch would tear down the worker's signal object, so
+        # the batch stops partway with tracebacks, and a permanent delete can
+        # leave a half-removed prefix behind. Keep the window open until the
+        # batch reports back; it unlocks on its own when done.
+        if self._any_deleting():
+            event.ignore()
+            self._status.showMessage("Deletion in progress. Close again once it finishes.", 5000)
+            return
         # A pending debounced refresh must not fire after the workers are
         # gone, so the timer is dropped before the thread pool drains.
         self._tools_overview_timer.stop()
