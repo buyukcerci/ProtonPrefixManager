@@ -18,7 +18,7 @@ from core.deletion import (
 from core.discovery import Library
 from core.models import PrefixType
 from core.shaders import ShaderCache, enumerate_shader_caches
-from tests.test_enumeration import _make_manifest, _make_shortcut_root
+from tests.test_enumeration import _corrupt_shortcut_root, _make_manifest, _make_shortcut_root
 
 
 def _library(base: Path, name: str = "lib", app_ids: tuple[int, ...] = ()) -> Library:
@@ -133,6 +133,13 @@ def test_orphaned_when_no_library_has_manifest(tmp_path: Path) -> None:
     assert len(caches) == 1
     assert caches[0].cache_type is PrefixType.ORPHANED
     assert caches[0].name == "Unknown (AppID: 999)"
+
+
+def test_corrupt_shortcuts_keeps_shortcut_range_cache_out_of_orphans(tmp_path: Path) -> None:
+    lib = _library(tmp_path, "a", app_ids=(3_000_000_000,))
+    root = _corrupt_shortcut_root(tmp_path / "root")
+    caches, _ = enumerate_shader_caches([lib], [root])
+    assert caches[0].cache_type is PrefixType.NON_STEAM
 
 
 # --- deletion --------------------------------------------------------------

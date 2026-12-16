@@ -3,8 +3,11 @@
 Walks each library's steamapps/compatdata directory, resolves a display name
 per the priority chain appmanifest > shortcuts.vdf > unknown fallback, and
 classifies every numeric AppID directory as STEAM, NON_STEAM, or ORPHANED.
-A malformed or unreadable file never removes unrelated prefixes; it only
-demotes the affected prefix to the next fallback (or skips that one source).
+A malformed or unreadable file never removes unrelated prefixes. When the
+file that would prove ownership exists but cannot be read, the prefix is
+never called orphaned: an unreadable manifest still means the game is
+installed, and while any shortcuts.vdf fails to load, a prefix in the
+non-Steam AppID range stays NON_STEAM under an unknown name.
 """
 
 from __future__ import annotations
@@ -44,6 +47,25 @@ RUNTIME_COMPONENT_NAME_PATTERN = re.compile(
 # D3D driver query; it is not a real game and is recreated on launch,
 # so it is always ignored.
 IGNORED_APP_IDS = frozenset({0})
+
+# Steam gives non-Steam shortcuts AppIDs with the top bit of the 32-bit
+# value set; store AppIDs stay below it.
+SHORTCUT_APP_ID_MIN = 2**31
+
+
+@dataclass(frozen=True, slots=True)
+class ManifestLookup:
+    """Result of reading one appmanifest: whether it exists and its name.
+
+    exists is True for a manifest that is present but unreadable, so the
+    caller can tell an installed game with a broken manifest from no game.
+    """
+
+    exists: bool
+    name: str | None
+
+
+_NO_MANIFEST = ManifestLookup(exists=False, name=None)
 
 
 def is_runtime_component(app_id: int, resolved_name: str | None) -> bool:
@@ -133,13 +155,17 @@ def enumerate_prefixes(
     roots: Sequence[SteamRoot] | None = None,
     *,
     shortcuts_map: Mapping[int, str] | None = None,
+    shortcuts_complete: bool = True,
 ) -> list[Prefix]:
     """Enumerate prefixes under each library's compatdata in discovery order,
     skipping AppID 0 which is Steam's internal probe prefix.
 
     Compatdata directory entries must be ASCII decimal digits. Names resolve
-    manifest first, then shortcut entries from every root's userdata
-    directories, then the Unknown fallback. Results dedupe on (AppID,
+    manifest first (the prefix's own library, then every other library,
+    since a game moved between libraries can leave its prefix behind), then
+    shortcut entries from every root's userdata directories, then the
+    Unknown fallback. shortcuts_complete only applies with shortcuts_map;
+    when the map is loaded here, a failed shortcuts.vdf read sets it. Results dedupe on (AppID,
     resolved path), keeping the first occurrence, using the same
     normalization as Store._dedupe_key. Symlinked compatdata children are
     intentionally skipped instead of followed, so prefixes relocated via
@@ -150,9 +176,26 @@ def enumerate_prefixes(
     reports those libraries so callers can say why. Unreadable or missing
     compatdata directories are skipped silently.
     """
-    shortcuts = dict(shortcuts_map) if shortcuts_map is not None else _load_shortcuts(roots or ())
+    if shortcuts_map is not None:
+        shortcuts = dict(shortcuts_map)
+    else:
+        shortcuts, shortcuts_complete = load_shortcuts_checked(roots or ())
     prefixes: list[Prefix] = []
     seen: dict[tuple[int, str], int] = {}
+    manifest_cache: dict[tuple[Path, int], ManifestLookup] = {}
+
+    def classify(app_id: int, path: Path, library: Library) -> Prefix:
+        others = [other for other in libraries if other.path != library.path]
+        return _classify(
+            app_id,
+            path,
+            library,
+            shortcuts,
+            other_libraries=others,
+            shortcuts_complete=shortcuts_complete,
+            manifest_cache=manifest_cache,
+        )
+
     for library in libraries:
         compatdata = library_compatdata_dir(library)
         via_symlink = False
@@ -185,10 +228,10 @@ def enumerate_prefixes(
                 # stays deletable from its real location.
                 index = seen[key]
                 if prefixes[index].on_symlinked_library and not via_symlink:
-                    prefixes[index] = _classify(app_id, path, library, shortcuts)
+                    prefixes[index] = classify(app_id, path, library)
                 continue
             seen[key] = len(prefixes)
-            prefix = _classify(app_id, path, library, shortcuts)
+            prefix = classify(app_id, path, library)
             prefix.on_symlinked_library = via_symlink
             prefixes.append(prefix)
     return prefixes
@@ -209,36 +252,54 @@ def identify_app(
     shortcuts: Mapping[int, str],
     *,
     other_libraries: Sequence[Library] = (),
-    manifest_cache: dict[tuple[Path, int], str | None] | None = None,
+    manifest_cache: dict[tuple[Path, int], ManifestLookup] | None = None,
+    shortcuts_complete: bool = True,
 ) -> AppIdentity:
     """Resolve an AppID's name and type: manifest > shortcut > unknown.
 
     Shared by prefix and shader cache enumeration so both classify the
-    same AppID the same way. Prefixes only consult their own library, since
-    Steam creates compatdata next to the install. Shader caches can live in
-    a different library than the game, so callers pass other_libraries to
-    search after the own library, in order. manifest_cache lets one
-    enumeration pass avoid re-reading the same manifest per library.
+    same AppID the same way. Callers pass other_libraries to search after
+    the own library, in order, because the game can sit in a different
+    library than its prefix or cache. manifest_cache lets one enumeration
+    pass avoid re-reading the same manifest per library.
+
+    A manifest that exists but cannot be read still marks the app as an
+    installed Steam game; only its name falls back. When
+    shortcuts_complete is False (some shortcuts.vdf failed to load), an
+    AppID in the shortcut range with no other source is NON_STEAM under
+    an unknown name instead of ORPHANED, since the missing shortcut list
+    may hold it.
     """
+    manifest_exists = False
     manifest_name: str | None = None
     for candidate in (library, *other_libraries):
-        manifest_name = _cached_manifest_name(candidate.path, app_id, manifest_cache)
-        if manifest_name is not None:
+        lookup = _cached_manifest(candidate.path, app_id, manifest_cache)
+        if lookup.exists:
+            manifest_exists = True
+        if lookup.name is not None:
+            manifest_name = lookup.name
             break
     shortcut_name = shortcuts.get(app_id)
     resolved_name = manifest_name if manifest_name is not None else shortcut_name
     runtime_component = is_runtime_component(app_id, resolved_name)
-    if manifest_name is not None:
-        return AppIdentity(manifest_name, PrefixType.STEAM, runtime_component)
+    unknown_name = UNKNOWN_NAME_TEMPLATE.format(app_id=app_id)
+    if manifest_exists:
+        name = resolved_name if resolved_name is not None else unknown_name
+        return AppIdentity(name, PrefixType.STEAM, runtime_component)
     if shortcut_name is not None:
         return AppIdentity(shortcut_name, PrefixType.NON_STEAM, runtime_component)
-    return AppIdentity(
-        UNKNOWN_NAME_TEMPLATE.format(app_id=app_id), PrefixType.ORPHANED, runtime_component
-    )
+    if not shortcuts_complete and app_id >= SHORTCUT_APP_ID_MIN:
+        return AppIdentity(unknown_name, PrefixType.NON_STEAM, runtime_component)
+    return AppIdentity(unknown_name, PrefixType.ORPHANED, runtime_component)
 
 
 def load_shortcuts(roots: Sequence[SteamRoot]) -> dict[int, str]:
     """Merged shortcut names from every root; see _load_shortcuts."""
+    return _load_shortcuts(roots)[0]
+
+
+def load_shortcuts_checked(roots: Sequence[SteamRoot]) -> tuple[dict[int, str], bool]:
+    """Merged shortcut names and whether every shortcuts.vdf loaded."""
     return _load_shortcuts(roots)
 
 
@@ -247,8 +308,19 @@ def _classify(
     path: Path,
     library: Library,
     shortcuts: Mapping[int, str],
+    *,
+    other_libraries: Sequence[Library] = (),
+    shortcuts_complete: bool = True,
+    manifest_cache: dict[tuple[Path, int], ManifestLookup] | None = None,
 ) -> Prefix:
-    identity = identify_app(app_id, library, shortcuts)
+    identity = identify_app(
+        app_id,
+        library,
+        shortcuts,
+        other_libraries=other_libraries,
+        manifest_cache=manifest_cache,
+        shortcuts_complete=shortcuts_complete,
+    )
     return Prefix(
         app_id=app_id,
         name=identity.name,
@@ -261,61 +333,75 @@ def _classify(
     )
 
 
-def _cached_manifest_name(
-    library_path: Path, app_id: int, cache: dict[tuple[Path, int], str | None] | None
-) -> str | None:
+def _cached_manifest(
+    library_path: Path, app_id: int, cache: dict[tuple[Path, int], ManifestLookup] | None
+) -> ManifestLookup:
     if cache is None:
-        return _manifest_name(library_path, app_id)
+        return _read_manifest(library_path, app_id)
     key = (library_path, app_id)
     if key not in cache:
-        cache[key] = _manifest_name(library_path, app_id)
+        cache[key] = _read_manifest(library_path, app_id)
     return cache[key]
 
 
 def _manifest_name(library_path: Path, app_id: int) -> str | None:
     """Return the manifest display name, or None when absent/unreadable."""
+    return _read_manifest(library_path, app_id).name
+
+
+def _read_manifest(library_path: Path, app_id: int) -> ManifestLookup:
+    """Read one appmanifest; a missing file is the only "does not exist"."""
     manifest = library_path / STEAMAPPS_DIR / f"appmanifest_{app_id}.acf"
+    unreadable = ManifestLookup(exists=True, name=None)
     try:
         text = read_vdf_bounded(manifest, MAX_VDF_BYTES)
+    except FileNotFoundError:
+        return _NO_MANIFEST
     except (OSError, UnicodeDecodeError):
-        return None
+        return unreadable
     if text is None:
-        return None
+        return unreadable
     try:
         data = vdf.loads(text)
     except (TypeError, ValueError, SyntaxError, RecursionError):
-        return None
+        return unreadable
     if not isinstance(data, dict):
-        return None
+        return unreadable
     state = data.get("AppState")
     if not isinstance(state, dict):
-        return None
+        return unreadable
     name = state.get("name")
     if not isinstance(name, str) or not name.strip():
-        return None
-    return name.strip()
+        return unreadable
+    return ManifestLookup(exists=True, name=name.strip())
 
 
-def _load_shortcuts(roots: Sequence[SteamRoot]) -> dict[int, str]:
+def _load_shortcuts(roots: Sequence[SteamRoot]) -> tuple[dict[int, str], bool]:
     """Merge shortcut maps from every root's userdata directories, first wins.
 
     Files are visited in root order with per-directory sorted traversal, so
     the first readable occurrence of an AppID provides its display name.
     Corrupt or unreadable shortcuts files are skipped without affecting the
-    remaining sources.
+    remaining sources; the returned flag is False when any was skipped.
+    A missing userdata directory is normal and does not clear the flag.
     """
     merged: dict[int, str] = {}
+    complete = True
     for root in roots:
         userdata = root.path / USERDATA_DIR
         try:
             files = sorted(userdata.glob(f"*/{CONFIG_DIR}/{SHORTCUTS_FILE}"))
         except OSError:
+            complete = False
             continue
         for shortcuts_path in files:
             try:
                 entries = load_shortcuts_vdf(shortcuts_path)
+            except FileNotFoundError:
+                continue
             except (ShortcutsParseError, OSError, RecursionError):
+                complete = False
                 continue
             for app_id, name in entries.items():
                 merged.setdefault(app_id, name)
-    return merged
+    return merged, complete

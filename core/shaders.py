@@ -29,7 +29,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from core.discovery import STEAMAPPS_DIR, Library, SteamRoot
-from core.enumeration import IGNORED_APP_IDS, identify_app, is_real_dir, load_shortcuts
+from core.enumeration import (
+    IGNORED_APP_IDS,
+    ManifestLookup,
+    identify_app,
+    is_real_dir,
+    load_shortcuts_checked,
+)
 from core.models import PrefixType, parse_ascii_decimal
 from core.tools import EnumerationWarning, scan_pinned_dir
 
@@ -79,12 +85,16 @@ def enumerate_shader_caches(
     steamapps. The shadercache directory itself is opened without
     following symlinks, so a symlink there is skipped and reported.
     """
-    shortcuts = dict(shortcuts_map) if shortcuts_map is not None else load_shortcuts(roots or ())
+    shortcuts_complete = True
+    if shortcuts_map is not None:
+        shortcuts = dict(shortcuts_map)
+    else:
+        shortcuts, shortcuts_complete = load_shortcuts_checked(roots or ())
     caches: list[ShaderCache] = []
     warnings: list[EnumerationWarning] = []
     seen: set[str] = set()
     seen_warnings: set[str] = set()
-    manifest_cache: dict[tuple[Path, int], str | None] = {}
+    manifest_cache: dict[tuple[Path, int], ManifestLookup] = {}
     for library in libraries:
         steamapps = library.path / STEAMAPPS_DIR
         if not is_real_dir(steamapps):
@@ -108,6 +118,7 @@ def enumerate_shader_caches(
                 shortcuts,
                 other_libraries=others,
                 manifest_cache=manifest_cache,
+                shortcuts_complete=shortcuts_complete,
             )
             return ShaderCache(
                 app_id=app_id,

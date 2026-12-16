@@ -36,11 +36,11 @@ Cloud. If you delete the prefix of a game you still play, those files are
 gone too. Back them up first ([Ludusavi](https://github.com/mtkennerly/ludusavi)
 is good at this), or use the trash and keep it until you've checked.
 
-**Orphaned** means that the Steam library holding the prefix has no
-installed game with that AppID, and no non-Steam shortcut uses it either.
-Steam normally keeps a game's prefix in the same library as the game, so
-this is usually right. If you see a game you know is installed marked as
-orphaned, don't delete it, and please open an issue.
+**Orphaned** means that no Steam library has a game with that AppID
+installed, and no non-Steam shortcut uses it either. If a file the app needs
+for this can't be read, the prefix isn't marked orphaned. If you see a game
+you know is installed marked as orphaned, don't delete it, and please open an
+issue.
 
 **Shader caches are safe to delete.** The game rebuilds its cache on the
 next launch. The cost is a slower first start and maybe some stutter.

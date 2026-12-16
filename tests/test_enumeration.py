@@ -144,15 +144,73 @@ def test_malformed_manifest_falls_back_not_hidden(tmp_path: Path) -> None:
     root = _make_shortcut_root(tmp_path / "root", {"1": [(500, "Shortcut Name")]})
     prefixes = enumerate_prefixes([lib], [root])
     assert len(prefixes) == 1
-    assert prefixes[0].prefix_type is PrefixType.NON_STEAM
+    # The manifest exists, so the game is installed; only the name falls back.
+    assert prefixes[0].prefix_type is PrefixType.STEAM
     assert prefixes[0].name == "Shortcut Name"
 
 
-def test_malformed_manifest_without_shortcut_yields_orphan(tmp_path: Path) -> None:
+def test_malformed_manifest_without_shortcut_is_not_orphaned(tmp_path: Path) -> None:
     lib = _make_library(tmp_path, app_ids=(501,))
     manifest = lib.path / "steamapps" / "appmanifest_501.acf"
     manifest.write_text("garbage\x00binary", encoding="utf-8")
     prefixes = enumerate_prefixes([lib])
+    assert prefixes[0].prefix_type is PrefixType.STEAM
+    assert prefixes[0].name == "Unknown (AppID: 501)"
+
+
+def test_unreadable_manifest_is_not_orphaned(tmp_path: Path) -> None:
+    lib = _make_library(tmp_path, app_ids=(503,))
+    # A directory in the manifest's place cannot be read as a file.
+    (lib.path / "steamapps" / "appmanifest_503.acf").mkdir()
+    prefixes = enumerate_prefixes([lib])
+    assert prefixes[0].prefix_type is PrefixType.STEAM
+
+
+def test_manifest_in_other_library_is_not_orphaned(tmp_path: Path) -> None:
+    lib_a = _make_library(tmp_path / "a", name="LibA", app_ids=(504,))
+    lib_b = _make_library(tmp_path / "b", name="LibB", manifests={504: "Moved Game"})
+    prefixes = enumerate_prefixes([lib_a, lib_b])
+    assert len(prefixes) == 1
+    assert prefixes[0].prefix_type is PrefixType.STEAM
+    assert prefixes[0].name == "Moved Game"
+    assert prefixes[0].library == str(lib_a.path)
+
+
+def test_own_library_manifest_name_wins(tmp_path: Path) -> None:
+    lib_a = _make_library(tmp_path / "a", name="LibA", app_ids=(505,), manifests={505: "Own"})
+    lib_b = _make_library(tmp_path / "b", name="LibB", manifests={505: "Other"})
+    prefixes = enumerate_prefixes([lib_b, lib_a])
+    assert prefixes[0].name == "Own"
+
+
+def _corrupt_shortcut_root(base: Path) -> SteamRoot:
+    corrupt = base / "userdata" / "1" / "config"
+    corrupt.mkdir(parents=True)
+    (corrupt / "shortcuts.vdf").write_bytes(b"\x00broken")
+    return SteamRoot(path=base.resolve(), source=RootSource.CUSTOM)
+
+
+def test_corrupt_shortcuts_keeps_shortcut_range_prefix_out_of_orphans(tmp_path: Path) -> None:
+    lib = _make_library(tmp_path, app_ids=(3_000_000_000,))
+    root = _corrupt_shortcut_root(tmp_path / "root")
+    prefixes = enumerate_prefixes([lib], [root])
+    assert prefixes[0].prefix_type is PrefixType.NON_STEAM
+    assert prefixes[0].name == "Unknown (AppID: 3000000000)"
+
+
+def test_corrupt_shortcuts_still_orphans_store_range_prefix(tmp_path: Path) -> None:
+    # Store AppIDs never come from shortcuts, so a broken shortcuts file
+    # says nothing about them.
+    lib = _make_library(tmp_path, app_ids=(999,))
+    root = _corrupt_shortcut_root(tmp_path / "root")
+    prefixes = enumerate_prefixes([lib], [root])
+    assert prefixes[0].prefix_type is PrefixType.ORPHANED
+
+
+def test_readable_shortcuts_orphan_removed_shortcut(tmp_path: Path) -> None:
+    lib = _make_library(tmp_path, app_ids=(3_000_000_000,))
+    root = _make_shortcut_root(tmp_path / "root", {"1": [(3_000_000_001 - 2**32, "Other")]})
+    prefixes = enumerate_prefixes([lib], [root])
     assert prefixes[0].prefix_type is PrefixType.ORPHANED
 
 
