@@ -2448,3 +2448,17 @@ def test_discovery_with_worker_extras_does_no_disk_reads_on_ui_thread(
     assert window._tools_model.used == {str(worker.extras.tools[0].path)}
     assert window._store is not None
     assert [prefix.app_id for prefix in window._store.prefixes] == [480]
+
+
+def test_discovery_prunes_size_cache_of_removed_prefixes(qtbot, isolated_env: Path) -> None:
+    window = MainWindow(auto_start=False)
+    qtbot.addWidget(window)
+    result, prefixes = _synthetic_payload(isolated_env, app_ids=(480,))
+    compatdata = result.libraries[0].path / "steamapps" / "compatdata"
+    gone_key = str(compatdata / "999")
+    window._config.size_cache[gone_key] = {
+        "size_bytes": 5,
+        "last_scanned": "2026-01-01T00:00:00+00:00",
+    }
+    window._on_discovery_finished((result, prefixes), window._epoch)
+    assert gone_key not in window._config.size_cache

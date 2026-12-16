@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import os
 import stat as stat_module
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -224,6 +224,24 @@ def record_scan(cache: dict[str, dict], prefix: Prefix, *, key: str | None = Non
         save_cached(cache, prefix, key=key)
     else:
         invalidate(cache, prefix, key=key)
+
+
+def prune_cache(
+    cache: dict[str, dict], live_keys: Collection[str], library_paths: Iterable[Path]
+) -> int:
+    """Drop entries for prefixes that are gone from a library still present.
+
+    Only keys under steamapps/compatdata of one of library_paths are
+    candidates, so entries of a library that is not mounted right now are
+    kept. Returns how many entries were removed.
+    """
+    roots = [str(path / "steamapps" / "compatdata").rstrip("/") + "/" for path in library_paths]
+    stale = [
+        key for key in cache if key not in live_keys and any(key.startswith(root) for root in roots)
+    ]
+    for key in stale:
+        del cache[key]
+    return len(stale)
 
 
 def invalidate(cache: dict[str, dict], target: Prefix | Path, *, key: str | None = None) -> None:

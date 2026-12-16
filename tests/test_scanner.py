@@ -623,3 +623,18 @@ def test_hard_links_inside_prefix_count_once(tmp_path: Path) -> None:
     os.link(original, root / "copy.bin")
     result = scan_prefix(root)
     assert result.size_bytes == os.stat(original).st_blocks * 512
+
+
+def test_prune_cache_drops_only_gone_prefixes_of_present_libraries(tmp_path: Path) -> None:
+    present = tmp_path / "lib"
+    unmounted = tmp_path / "usb"
+    live = str(present / "steamapps" / "compatdata" / "480")
+    gone = str(present / "steamapps" / "compatdata" / "481")
+    other_library = str(unmounted / "steamapps" / "compatdata" / "482")
+    lookalike = str(present / "steamapps" / "compatdata2" / "483")
+    cache: dict[str, dict] = {
+        key: {"size_bytes": 1} for key in (live, gone, other_library, lookalike)
+    }
+    removed = scanner_module.prune_cache(cache, {live}, [present])
+    assert removed == 1
+    assert set(cache) == {live, other_library, lookalike}

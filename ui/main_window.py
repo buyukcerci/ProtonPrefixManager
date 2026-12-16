@@ -63,6 +63,7 @@ from core.scanner import (
     cache_key,
     invalidate,
     load_cached,
+    prune_cache,
     record_scan,
     refresh_needed,
 )
@@ -1263,6 +1264,14 @@ class MainWindow(QMainWindow):
                 store.upsert(cached)
         self._store = store
         self._model.set_store(store)
+        if not has_discovery_crash:
+            # Forget sizes of prefixes that left a library still present
+            # (uninstalled in Steam, for example); see prune_cache.
+            prune_cache(
+                self._config.size_cache,
+                {self._cache_key_for(prefix) for prefix in prefixes},
+                [library.path for library in self._libraries],
+            )
         if extras is not None:
             self._disk_capacity = extras.disk_capacity
         else:
