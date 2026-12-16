@@ -73,6 +73,9 @@ To get pipx itself: `sudo pacman -S python-pipx` on Arch,
 `sudo apt install pipx` on Debian and Ubuntu, `sudo dnf install pipx` on
 Fedora. Then run `pipx ensurepath` once and open a new terminal.
 
+To get a menu entry, copy `data/proton-prefix-manager.desktop` from this
+repository to `~/.local/share/applications/`.
+
 A plain `pip install` into your system Python isn't recommended. Most
 distributions block it now, and PySide6 is a large download you don't want
 mixed with system packages.

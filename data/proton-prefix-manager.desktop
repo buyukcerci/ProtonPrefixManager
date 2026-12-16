@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Proton Prefix Manager
+Comment=Find and remove unused Proton prefixes, tools and shader caches
+Exec=proton-prefix-manager
+Icon=applications-games
+Terminal=false
+Categories=Utility;Game;
+Keywords=Steam;Proton;Wine;prefix;compatdata;
+StartupWMClass=proton-prefix-manager
