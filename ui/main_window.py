@@ -884,8 +884,14 @@ class MainWindow(QMainWindow):
         reloaded_mapping, mapping_errors = load_tool_mapping(self._roots)
         shrunk = any(app_id not in reloaded_mapping for app_id in self._tool_mapping)
         roots_shrunk = not self._contributing_roots.issubset(contributing_roots(self._roots))
-        if mapping_errors or shrunk or roots_shrunk:
+        if mapping_errors:
             self._status.showMessage("Tool usage could not be read; deletion cancelled", 5000)
+            return
+        if shrunk or roots_shrunk:
+            self._status.showMessage(
+                "Steam's tool settings changed since the last scan; refresh and try again",
+                5000,
+            )
             return
         names = [tool.name for tool in tools]
         total_text = format_size(sum(tool.size_bytes for tool in tools))

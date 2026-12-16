@@ -92,33 +92,50 @@ def _radio_mode(trash: QRadioButton, permanent: QRadioButton) -> DeleteMode:
     return DeleteMode.PERMANENT if permanent.isChecked() else DeleteMode.TRASH
 
 
+_TRASH_NOTE = (
+    "You can restore them from the trash. The disk space is freed once the trash is emptied."
+)
+_PERMANENT_NOTE = "This cannot be undone."
+
+
 def confirm_final(
     parent: QWidget | None,
     count: int,
     size_text: str,
     item_noun: str = "prefix(es)",
 ) -> DeleteMode | None:
-    """Second confirmation: irreversibility wording plus the mode choice.
+    """Second confirmation: the mode choice and what it means.
 
-    The compact plural mirrors the prefixes tab; the tools tab passes
-    tool(s) through the same path.
+    The note under the choice follows the selected mode: trash can be
+    restored and frees the space only once emptied, permanent cannot be
+    undone. The compact plural mirrors the prefixes tab; the tools tab
+    passes tool(s) through the same path.
     """
     dialog = QDialog(parent)
     dialog.setWindowTitle("Confirm deletion")
     layout = QVBoxLayout(dialog)
-    warning = QLabel(
-        f"This cannot be undone.\n\n"
+    summary = QLabel(
         f"{count} {item_noun} totaling {size_text} will be removed.\n"
         "Choose how they should be removed:"
     )
-    warning.setTextFormat(Qt.TextFormat.PlainText)
-    warning.setWordWrap(True)
-    layout.addWidget(warning)
+    summary.setTextFormat(Qt.TextFormat.PlainText)
+    summary.setWordWrap(True)
+    layout.addWidget(summary)
     trash_radio = QRadioButton("Move to trash (recommended)")
     permanent_radio = QRadioButton("Delete permanently")
     trash_radio.setChecked(True)
     layout.addWidget(trash_radio)
     layout.addWidget(permanent_radio)
+    note = QLabel()
+    note.setTextFormat(Qt.TextFormat.PlainText)
+    note.setWordWrap(True)
+    layout.addWidget(note)
+
+    def update_note() -> None:
+        note.setText(_TRASH_NOTE if trash_radio.isChecked() else _PERMANENT_NOTE)
+
+    trash_radio.toggled.connect(update_note)
+    update_note()
     buttons = QDialogButtonBox(
         QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
     )

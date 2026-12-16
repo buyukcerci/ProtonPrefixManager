@@ -116,7 +116,27 @@ def test_confirm_final_irreversibility_wording_present(
 
     monkeypatch.setattr(QDialog, "exec", fake_exec)
     assert confirm_final(None, 3, "9 B") is None
-    assert any("cannot be undone" in text for text in texts)
+    # Trash is the default choice, so the dialog opens with the trash note.
+    assert not any("cannot be undone" in text for text in texts)
+    assert any("restore them from the trash" in text for text in texts)
+
+
+def test_confirm_final_note_follows_mode(qapp, monkeypatch: pytest.MonkeyPatch) -> None:
+    from PySide6.QtWidgets import QLabel, QRadioButton
+
+    seen: list[str] = []
+
+    def fake_exec(self: QDialog) -> QDialog.DialogCode:
+        for radio in self.findChildren(QRadioButton):
+            if radio.text() == "Delete permanently":
+                radio.setChecked(True)
+        seen.extend(label.text() for label in self.findChildren(QLabel))
+        return QDialog.DialogCode.Rejected
+
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    assert confirm_final(None, 1, "1 B") is None
+    assert "This cannot be undone." in seen
+    assert not any("restore them from the trash" in text for text in seen)
 
 
 def test_confirm_final_item_noun_defaults_to_prefixes(

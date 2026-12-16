@@ -2129,7 +2129,9 @@ def test_delete_tools_cancels_at_click_gate_when_mapping_shrinks(
     assert calls == []
     assert target.is_dir()
     assert not window._tools_deleting
-    assert window._status.currentMessage() == "Tool usage could not be read; deletion cancelled"
+    assert window._status.currentMessage() == (
+        "Steam's tool settings changed since the last scan; refresh and try again"
+    )
 
 
 def test_delete_tools_fails_closed_when_mapping_shrinks_before_reload(
@@ -2462,3 +2464,27 @@ def test_discovery_prunes_size_cache_of_removed_prefixes(qtbot, isolated_env: Pa
     }
     window._on_discovery_finished((result, prefixes), window._epoch)
     assert gone_key not in window._config.size_cache
+
+
+def test_delete_tools_click_gate_says_when_mapping_cannot_be_read(
+    qtbot, tools_deletion_setup, monkeypatch
+) -> None:
+    from PySide6.QtCore import Qt
+
+    from core.toolmap import ToolMapError
+    from ui import main_window as main_window_module
+
+    window, target, calls, dialog_calls, _ = tools_deletion_setup
+    monkeypatch.setattr(
+        main_window_module,
+        "load_tool_mapping",
+        lambda roots: ({}, [ToolMapError(path=None, message="broken")]),
+    )
+    index = window._tools_model.index(0, _TOOL_CHECK_COLUMN)
+    assert window._tools_model.setData(
+        index, int(Qt.CheckState.Checked.value), Qt.ItemDataRole.CheckStateRole
+    )
+    window._on_delete_tools_clicked()
+    assert dialog_calls == []
+    assert target.is_dir()
+    assert window._status.currentMessage() == "Tool usage could not be read; deletion cancelled"
