@@ -14,6 +14,7 @@ from ui.dialogs import (
     confirm_final,
     confirm_selection,
     selection_body,
+    show_deletion_summary,
     summary_body,
     tools_pending_note_for,
 )
@@ -186,3 +187,34 @@ def test_summary_body_lists_every_non_deleted_result() -> None:
     assert "[2] Ghost" in body and "missing" in body
     assert "[3] Busy" in body and "Permission denied" in body
     assert "[1] Gone" not in body.split("removed.")[0]
+
+
+def test_summary_dialog_scrolls_long_failure_lists(qtbot, monkeypatch: pytest.MonkeyPatch) -> None:
+    from PySide6.QtGui import QGuiApplication
+    from PySide6.QtWidgets import QScrollArea
+
+    shown: list[QDialog] = []
+
+    def fake_exec(self: QDialog) -> int:
+        shown.append(self)
+        return 0
+
+    monkeypatch.setattr(QDialog, "exec", fake_exec)
+    results = [
+        DeletionResult(
+            prefix=_prefix(1000 + i, f"Game {i}"),
+            mode=DeleteMode.TRASH,
+            status=DeletionStatus.FAILED,
+            failure_kind=FailureKind.PERMISSION,
+            error="Permission denied",
+        )
+        for i in range(120)
+    ]
+    show_deletion_summary(None, results)
+    assert len(shown) == 1
+    dialog = shown[0]
+    qtbot.addWidget(dialog)
+    area = dialog.findChild(QScrollArea)
+    assert area is not None
+    screen = QGuiApplication.primaryScreen()
+    assert dialog.sizeHint().height() <= screen.availableGeometry().height()

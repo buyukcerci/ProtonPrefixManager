@@ -10,11 +10,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 
 from PySide6.QtCore import Qt
+from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
+    QFrame,
     QLabel,
     QRadioButton,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -169,7 +172,19 @@ def show_deletion_summary(parent: QWidget | None, results: Sequence[AnyDeletionR
     label = QLabel(summary_body(results))
     label.setTextFormat(Qt.TextFormat.PlainText)
     label.setWordWrap(True)
-    layout.addWidget(label)
+    label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+    label.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
+    # A large batch can fail target by target (a library without a usable
+    # trash, say). Scroll the list so the OK button never ends up off-screen.
+    area = QScrollArea(dialog)
+    area.setWidgetResizable(True)
+    area.setFrameShape(QFrame.Shape.NoFrame)
+    area.setWidget(label)
+    screen = parent.screen() if parent is not None else QGuiApplication.primaryScreen()
+    available = screen.availableGeometry().height() if screen is not None else 800
+    area.setMaximumHeight(max(200, int(available * 0.6)))
+    area.setMinimumWidth(480)
+    layout.addWidget(area)
     buttons = QDialogButtonBox(QDialogButtonBox.StandardButton.Ok)
     buttons.accepted.connect(dialog.accept)
     layout.addWidget(buttons)
