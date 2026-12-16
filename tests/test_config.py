@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from core.config import (
+    CONFIG_VERSION,
     VALID_SORT_COLUMNS,
     AppConfig,
     config_path,
@@ -162,3 +163,48 @@ def test_modified_is_a_valid_sort_column(tmp_path: Path) -> None:
     path = tmp_path / "config.json"
     save_config(config, path)
     assert load_config(path).sort_column == "modified"
+
+
+def test_malformed_file_is_backed_up_before_defaults(tmp_path: Path) -> None:
+    target = tmp_path / "config.json"
+    target.write_text("{not json", encoding="utf-8")
+    config = load_config(target)
+    assert config == default_config()
+    assert (tmp_path / "config.json.bak").read_text(encoding="utf-8") == "{not json"
+    save_config(config, target)
+    assert (tmp_path / "config.json.bak").read_text(encoding="utf-8") == "{not json"
+
+
+def test_second_backup_does_not_replace_first(tmp_path: Path) -> None:
+    target = tmp_path / "config.json"
+    target.write_text("first", encoding="utf-8")
+    load_config(target)
+    target.write_text("second", encoding="utf-8")
+    load_config(target)
+    assert (tmp_path / "config.json.bak").read_text(encoding="utf-8") == "first"
+    assert (tmp_path / "config.json.bak.1").read_text(encoding="utf-8") == "second"
+
+
+def test_valid_file_makes_no_backup(tmp_path: Path) -> None:
+    target = tmp_path / "config.json"
+    save_config(AppConfig(font_size=12), target)
+    assert load_config(target).font_size == 12
+    assert not (tmp_path / "config.json.bak").exists()
+
+
+def test_newer_version_is_not_overwritten(tmp_path: Path) -> None:
+    target = tmp_path / "config.json"
+    original = json.dumps({"version": CONFIG_VERSION + 1, "font_size": 14})
+    target.write_text(original, encoding="utf-8")
+    config = load_config(target)
+    assert config.save_blocked is True
+    config.font_size = 20
+    save_config(config, target)
+    assert target.read_text(encoding="utf-8") == original
+    assert not (tmp_path / "config.json.bak").exists()
+
+
+def test_save_blocked_is_not_written_to_disk(tmp_path: Path) -> None:
+    target = tmp_path / "config.json"
+    save_config(AppConfig(), target)
+    assert "save_blocked" not in json.loads(target.read_text(encoding="utf-8"))
