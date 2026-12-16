@@ -131,18 +131,63 @@ def _is_usable_entry(entry: CacheEntry | None) -> bool:
     return entry is not None and entry.size_bytes != 0
 
 
+# Paths that Steam or Wine rewrite whenever a prefix is used. Wine saves the
+# registry hives when wineserver shuts down, and Steam touches the compatdata
+# directory itself when it (re)creates the prefix. Checking a handful of
+# mtimes is far cheaper than a full walk and catches the common case of a
+# game having been played since the last scan.
+_FRESHNESS_MARKERS: tuple[str, ...] = (
+    "",
+    "pfx",
+    "pfx/user.reg",
+    "pfx/system.reg",
+    "pfx/userdef.reg",
+)
+
+
+def _changed_since(path: Path, when: datetime) -> bool:
+    """True when any freshness marker under path was modified after when.
+
+    Missing markers are ignored. An unusable timestamp counts as changed so
+    the caller falls back to a real scan.
+    """
+    try:
+        cutoff = when.timestamp()
+    except (OverflowError, OSError, ValueError):
+        return True
+    for relative in _FRESHNESS_MARKERS:
+        target = path / relative if relative else path
+        try:
+            info = os.stat(target, follow_symlinks=False)
+        except OSError:
+            continue
+        if info.st_mtime > cutoff:
+            return True
+    return False
+
+
+def _is_fresh_entry(entry: CacheEntry | None, prefix: Prefix) -> bool:
+    """True when entry is usable and the prefix has not changed since it was scanned."""
+    if not _is_usable_entry(entry):
+        return False
+    assert entry is not None  # narrowed by _is_usable_entry
+    return not _changed_since(prefix.path, entry.last_scanned)
+
+
 def load_cached(cache: dict[str, dict], prefix: Prefix, *, key: str | None = None) -> Prefix | None:
-    """Return a scanned copy of prefix when a valid nonzero cache entry exists.
+    """Return a scanned copy of prefix when a valid, still-fresh cache entry exists.
 
     Entries with size_bytes == 0 are treated as misses: a zero may have
     been captured before the prefix was populated, and replaying it would
-    pin the stale total forever. key is a precomputed cache_key(prefix);
+    pin the stale total forever. Entries older than the prefix's registry
+    files (see _FRESHNESS_MARKERS) are misses too, so a game played since
+    the last scan gets re-measured. key is a precomputed cache_key(prefix);
     when omitted it is computed here, which resolves the path on disk.
     """
     entry = CacheEntry.from_dict(cache.get(key if key is not None else cache_key(prefix)))
-    if not _is_usable_entry(entry):
+    if not _is_fresh_entry(entry, prefix):
         return None
-    assert entry is not None  # narrowed by _is_usable_entry
+    assert entry is not None  # narrowed by _is_fresh_entry
     return replace(
         prefix,
         size_bytes=entry.size_bytes,
@@ -189,17 +234,18 @@ def invalidate(cache: dict[str, dict], target: Prefix | Path, *, key: str | None
 def refresh_needed(
     cache: dict[str, dict], prefix: Prefix, force: bool = False, *, key: str | None = None
 ) -> bool:
-    """True when force is set, the entry is missing, or the cached size is zero.
+    """True when force is set, the entry is missing or stale, or the cached size is zero.
 
     Zero entries are deliberately distrusted because they may predate
     population. Legitimately empty prefixes are therefore re-walked every
     launch until they contain bytes; the cost is one cheap scandir and
-    correctness wins.
+    correctness wins. An entry is stale when the prefix changed after it
+    was scanned (see _FRESHNESS_MARKERS).
     """
     if force:
         return True
     entry = CacheEntry.from_dict(cache.get(key if key is not None else cache_key(prefix)))
-    return not _is_usable_entry(entry)
+    return not _is_fresh_entry(entry, prefix)
 
 
 def _safe_timestamp(timestamp: float | None) -> datetime | None:

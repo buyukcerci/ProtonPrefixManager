@@ -241,16 +241,34 @@ def test_event_sequence_completed(tmp_path: Path) -> None:
 def test_cache_hit_completes_without_walk(tmp_path: Path) -> None:
     prefix = _make_prefix(tmp_path)
     _write_file(prefix.path / "seed.bin", 11)
+    nested = prefix.path / "drive_c"
+    nested.mkdir()
     cache: dict[str, dict] = {}
     first = list(scan_prefixes([prefix], cache))
     assert isinstance(first[-1].prefix, Prefix)
     assert first[-1].prefix.size_bytes == 11
-    _write_file(prefix.path / "extra.bin", 777)
+    # A write deep in the tree leaves every freshness marker untouched.
+    _write_file(nested / "extra.bin", 777)
     second = list(scan_prefixes([prefix], cache))
     assert second[-1].kind is ScanEventKind.COMPLETED
     assert isinstance(second[-1].prefix, Prefix)
-    # a nonzero entry is trusted: no walk happens, so the extra file is unseen
+    # a fresh nonzero entry is trusted: no walk happens, so the extra file is unseen
     assert second[-1].prefix.size_bytes == 11
+
+
+def test_cache_miss_after_prefix_root_changes(tmp_path: Path) -> None:
+    prefix = _make_prefix(tmp_path)
+    _write_file(prefix.path / "seed.bin", 11)
+    cache: dict[str, dict] = {}
+    list(scan_prefixes([prefix], cache))
+    entry = cache[cache_key(prefix)]
+    old = datetime(2025, 12, 1, tzinfo=UTC).timestamp()
+    os.utime(prefix.path, (old, old))
+    entry["last_scanned"] = datetime(2026, 1, 1, tzinfo=UTC).isoformat()
+    _write_file(prefix.path / "extra.bin", 777)  # bumps the root mtime to now
+    second = list(scan_prefixes([prefix], cache))
+    assert isinstance(second[-1].prefix, Prefix)
+    assert second[-1].prefix.size_bytes == 788
 
 
 def test_load_cached_rejects_zero_size_entries(tmp_path: Path) -> None:
@@ -552,3 +570,28 @@ def test_scan_should_stop_inside_walk(tmp_path: Path) -> None:
         _write_file(target / f"f{index}.bin", 5)
     result = scan_prefix(target, should_stop=lambda: True)
     assert result.error == "cancelled"
+
+
+@pytest.mark.parametrize("marker", ["", "pfx", "pfx/user.reg", "pfx/system.reg"])
+def test_cache_entry_goes_stale_when_prefix_changes(tmp_path: Path, marker: str) -> None:
+    prefix = _make_prefix(tmp_path)
+    (prefix.path / "pfx").mkdir()
+    (prefix.path / "pfx" / "user.reg").write_text("x")
+    (prefix.path / "pfx" / "system.reg").write_text("x")
+    scanned = replace(
+        _scanned_copy(prefix, size_bytes=64),
+        last_scanned=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+    cache: dict[str, dict] = {}
+    save_cached(cache, scanned)
+    old = datetime(2025, 12, 1, tzinfo=UTC).timestamp()
+    for path in (prefix.path, prefix.path / "pfx", *(prefix.path / "pfx").iterdir()):
+        os.utime(path, (old, old))
+    assert load_cached(cache, prefix) is not None
+    assert refresh_needed(cache, prefix) is False
+
+    target = prefix.path / marker if marker else prefix.path
+    newer = datetime(2026, 2, 1, tzinfo=UTC).timestamp()
+    os.utime(target, (newer, newer))
+    assert load_cached(cache, prefix) is None
+    assert refresh_needed(cache, prefix) is True
