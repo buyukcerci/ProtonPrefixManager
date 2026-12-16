@@ -1726,8 +1726,11 @@ def test_prefixes_message_hides_locate_button(qtbot, isolated_env: Path) -> None
     payload = _synthetic_payload(isolated_env / "noprefix", app_ids=(800,))
     result = payload[0]
     window._on_discovery_finished((result, []), window._epoch)
-    assert window._message_label.text() == _NO_PREFIXES_TEXT
-    assert window._locate_button.isHidden()
+    # The tabs stay reachable; the empty Prefixes tab explains itself.
+    assert window._stack.currentIndex() == 1
+    assert window._inner_stack.currentIndex() == 0
+    assert window._inner_message_label.text() == _NO_PREFIXES_TEXT
+    assert not window._inner_message_page.isAncestorOf(window._locate_button)
 
 
 def test_startup_font_from_config_applied_to_app(
