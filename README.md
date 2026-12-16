@@ -46,9 +46,8 @@ orphaned, don't delete it, and please open an issue.
 next launch. The cost is a slower first start and maybe some stutter.
 
 **Proton builds that ship with Steam can't be deleted from here.** Only
-custom tools in `compatibilitytools.d` can. A tool marked unused might still
-be Steam's default for games without an override, so check
-Steam > Settings > Compatibility before you remove the one it points to.
+custom tools in `compatibilitytools.d` can. A tool counts as used when a game
+or Steam's default setting points to it.
 
 What the app checks before it removes a prefix: the folder has to sit
 directly under a known library's `compatdata`, its name has to be the
