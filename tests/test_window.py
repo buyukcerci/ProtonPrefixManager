@@ -538,6 +538,25 @@ def test_delete_flow_failure_shows_summary(
     assert sorted(path.name for path in invalidated) == ["11", "13"]
 
 
+def test_delete_flow_survives_config_save_failure(
+    qtbot, deletion_setup, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    window, prefixes, library, calls, dialog_calls, summaries, invalidated = deletion_setup
+
+    def full_disk(config, path=None) -> None:
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr("ui.main_window.save_config", full_disk)
+    initial_epoch = window._epoch
+    window._model.toggle_visible_selection()
+    window._on_delete_clicked()
+    qtbot.waitUntil(lambda: not window._deleting, timeout=15000)
+    # The post-delete refresh still runs, so the buttons are usable again.
+    qtbot.waitUntil(lambda: window._epoch > initial_epoch, timeout=15000)
+    assert sorted(path.name for path in calls) == ["11", "12", "13"]
+    assert window._refresh_action.isEnabled()
+
+
 def test_cancel_at_first_dialog_touches_nothing(qtbot, deletion_setup, monkeypatch) -> None:
     window, prefixes, _, calls, dialog_calls, summaries, _ = deletion_setup
     monkeypatch.setattr("ui.main_window.confirm_selection", lambda *a: False)
