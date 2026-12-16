@@ -49,6 +49,9 @@ packages = ["core", "ui"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+    "real_disk_usage: count file sizes in allocated disk blocks, as the app does",
+]
 
 [tool.ruff]
 target-version = "py311"

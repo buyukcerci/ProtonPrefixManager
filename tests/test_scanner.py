@@ -595,3 +595,31 @@ def test_cache_entry_goes_stale_when_prefix_changes(tmp_path: Path, marker: str)
     os.utime(target, (newer, newer))
     assert load_cached(cache, prefix) is None
     assert refresh_needed(cache, prefix) is True
+
+
+@pytest.mark.real_disk_usage
+def test_size_counts_allocated_blocks(tmp_path: Path) -> None:
+    root = tmp_path / "prefix"
+    root.mkdir()
+    sparse = root / "sparse.bin"
+    with open(sparse, "wb") as handle:
+        handle.seek(50 * 1024 * 1024)
+        handle.write(b"x")
+    dense = root / "dense.bin"
+    dense.write_bytes(b"x" * 10)
+    expected = sum(os.stat(path).st_blocks * 512 for path in (sparse, dense))
+    result = scan_prefix(root)
+    assert result.error is None
+    assert result.size_bytes == expected
+    assert result.size_bytes < 50 * 1024 * 1024
+
+
+@pytest.mark.real_disk_usage
+def test_hard_links_inside_prefix_count_once(tmp_path: Path) -> None:
+    root = tmp_path / "prefix"
+    (root / "a").mkdir(parents=True)
+    original = root / "a" / "file.bin"
+    original.write_bytes(b"x" * 100_000)
+    os.link(original, root / "copy.bin")
+    result = scan_prefix(root)
+    assert result.size_bytes == os.stat(original).st_blocks * 512

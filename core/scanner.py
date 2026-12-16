@@ -264,9 +264,12 @@ def scan_prefix(
     max_bytes: int = MAX_SCAN_BYTES,
     should_stop: Callable[[], bool] | None = None,
 ) -> ScanResult:
-    """Recursively total regular-file bytes under path without following symlinks.
+    """Recursively total the disk space of regular files under path.
 
-    Symlinked files and directories are skipped entirely, so a link pointing
+    Each file counts its allocated blocks (st_blocks * 512), like du, so a
+    sparse file counts what it really takes and the total is what deleting
+    the tree would free. A file with several hard links inside the tree
+    counts once. Symlinked files and directories are skipped entirely, so a link pointing
     outside the prefix can never inflate the total. Unreadable or vanishing
     entries are ignored; only a failure on the root itself yields an error
     result instead of raising. File-count and byte budgets bound runaway
@@ -285,6 +288,7 @@ def scan_prefix(
     file_count = 0
     entry_count = 0
     newest_mtime: float | None = None
+    seen_links: set[tuple[int, int]] = set()
     stack: list[list[os.DirEntry[str]]] = [root_entries]
     while stack:
         if should_stop is not None and should_stop():
@@ -314,7 +318,12 @@ def scan_prefix(
                 except OSError:
                     continue
             elif stat_module.S_ISREG(mode):
-                total += info.st_size
+                if info.st_nlink > 1:
+                    identity = (info.st_dev, info.st_ino)
+                    if identity in seen_links:
+                        continue
+                    seen_links.add(identity)
+                total += _allocated_bytes(info)
                 file_count += 1
                 if newest_mtime is None or info.st_mtime > newest_mtime:
                     newest_mtime = info.st_mtime
@@ -410,6 +419,14 @@ def _scan_one(
     if cache is not None:
         record_scan(cache, scanned)
     yield ScanEvent(kind=ScanEventKind.COMPLETED, prefix=scanned, size_bytes=scanned.size_bytes)
+
+
+def _allocated_bytes(info: os.stat_result) -> int:
+    """Disk space of one file; st_size where st_blocks is not available."""
+    blocks = getattr(info, "st_blocks", None)
+    if blocks is None:
+        return info.st_size
+    return blocks * 512
 
 
 def _listdir(path: Path) -> list[os.DirEntry[str]]:
