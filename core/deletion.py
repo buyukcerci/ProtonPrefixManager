@@ -12,6 +12,12 @@ the filesystem. Removal itself goes to the OS trash unless the caller
 passes ``DeleteMode.PERMANENT`` explicitly; permanent is never a default
 and never derived from stored settings.
 
+A prefix that a running process uses is refused as IN_USE: every
+readable /proc/<pid>/environ is checked for STEAM_COMPAT_DATA_PATH or
+WINEPREFIX pointing at the prefix or inside it. The process list is read
+once per batch, so a game started during a long batch is not seen.
+Processes of other users are unreadable and not checked.
+
 Residual risk: a race remains between validation and execution. The
 code acts on the single validated resolved path and re-checks the final
 component for a symlink or a missing directory immediately before the
@@ -46,6 +52,10 @@ from core.shaders import SHADERCACHE_DIR, ShaderCache
 from core.tools import COMMON_DIR, COMPAT_TOOLS_DIR, Tool
 
 _logger = logging.getLogger(__name__)
+
+PROC_DIR = Path("/proc")
+_COMPAT_ENV_KEYS = (b"STEAM_COMPAT_DATA_PATH", b"WINEPREFIX")
+_MAX_ENVIRON_BYTES = 1 << 20
 
 
 class DeleteMode(StrEnum):
@@ -137,6 +147,41 @@ def _unresolved_parent_has_symlink(raw: Path) -> bool:
         return False
 
 
+def active_compat_paths(proc_dir: Path | None = None) -> set[Path]:
+    """Resolved prefix paths named in running processes' environments.
+
+    Reads STEAM_COMPAT_DATA_PATH and WINEPREFIX from every readable
+    /proc/<pid>/environ. Processes that vanish or cannot be read are
+    skipped; relative or empty values are ignored.
+    """
+    base = PROC_DIR if proc_dir is None else proc_dir
+    found: set[Path] = set()
+    try:
+        entries = list(os.scandir(base))
+    except OSError:
+        return found
+    for entry in entries:
+        if not entry.name.isdecimal():
+            continue
+        try:
+            with open(os.path.join(entry.path, "environ"), "rb") as handle:
+                data = handle.read(_MAX_ENVIRON_BYTES)
+        except OSError:
+            continue
+        for item in data.split(b"\0"):
+            key, sep, value = item.partition(b"=")
+            if not sep or key not in _COMPAT_ENV_KEYS or not value:
+                continue
+            path = Path(os.fsdecode(value))
+            if path.is_absolute():
+                found.add(path.resolve(strict=False))
+    return found
+
+
+def _is_in_use(target: Path, active: set[Path]) -> bool:
+    return any(path == target or path.is_relative_to(target) for path in active)
+
+
 def delete_prefixes(
     prefixes: Sequence[Prefix],
     libraries: Sequence[Library],
@@ -168,6 +213,7 @@ def iter_delete_prefixes(
     by a backend propagates, as it would indicate a programming error.
     """
     compatdatas = _current_compatdatas(libraries)
+    active = active_compat_paths()
     grouped: dict[str, list[tuple[Prefix, Path]]] = {}
     order: list[str] = []
     for prefix in prefixes:
@@ -203,7 +249,7 @@ def iter_delete_prefixes(
                 reject_reason=RejectReason.NAME_MISMATCH,
             )
             continue
-        yield _delete_one(first, target, mode, compatdatas)
+        yield _delete_one(first, target, mode, compatdatas, active)
 
 
 def _current_compatdatas(libraries: Sequence[Library]) -> list[Path]:
@@ -247,10 +293,18 @@ def _delete_one(
     target: Path,
     mode: DeleteMode,
     compatdatas: list[Path],
+    active: set[Path],
 ) -> DeletionResult:
     rejection = _validate(prefix, target, compatdatas, mode)
     if rejection is not None:
         return rejection
+    if _is_in_use(target, active):
+        return DeletionResult(
+            prefix=prefix,
+            mode=mode,
+            status=DeletionStatus.REJECTED,
+            reject_reason=RejectReason.IN_USE,
+        )
     final = _final_check(target)
     if final is not None:
         return DeletionResult(

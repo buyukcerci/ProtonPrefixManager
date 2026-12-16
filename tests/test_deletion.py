@@ -425,3 +425,58 @@ def test_delete_rejects_prefix_flagged_on_symlinked_library(
     results = delete_prefixes([prefix], [library])
     assert results[0].reject_reason is RejectReason.SYMLINK
     assert trash_calls == []
+
+
+def _fake_proc(base: Path, environs: dict[str, bytes]) -> Path:
+    proc = base / "proc"
+    for pid, data in environs.items():
+        (proc / pid).mkdir(parents=True)
+        (proc / pid / "environ").write_bytes(data)
+    (proc / "self").mkdir(parents=True, exist_ok=True)
+    return proc
+
+
+def test_prefix_used_by_running_process_rejected(
+    tmp_path: Path, trash_calls: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library, compatdata = _make_library(tmp_path)
+    running = _make_prefix(compatdata, 480)
+    idle = _make_prefix(compatdata, 481)
+    proc = _fake_proc(
+        tmp_path,
+        {
+            "100": b"HOME=/home/x\0STEAM_COMPAT_DATA_PATH=" + bytes(running.path) + b"\0",
+            "200": b"PATH=/usr/bin\0",
+        },
+    )
+    monkeypatch.setattr(deletion_module, "PROC_DIR", proc)
+    results = delete_prefixes([running, idle], [library])
+    assert [result.reject_reason for result in results] == [RejectReason.IN_USE, None]
+    assert trash_calls == [compatdata / "481"]
+    assert running.path.is_dir()
+
+
+def test_wineprefix_inside_prefix_counts_as_in_use(
+    tmp_path: Path, trash_calls: list[Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    library, compatdata = _make_library(tmp_path)
+    prefix = _make_prefix(compatdata, 480)
+    pfx = bytes(prefix.path / "pfx")
+    proc = _fake_proc(tmp_path, {"300": b"WINEPREFIX=" + pfx + b"\0"})
+    monkeypatch.setattr(deletion_module, "PROC_DIR", proc)
+    results = delete_prefixes([prefix], [library])
+    assert results[0].reject_reason is RejectReason.IN_USE
+    assert trash_calls == []
+
+
+def test_active_compat_paths_ignores_unreadable_and_relative(tmp_path: Path) -> None:
+    proc = _fake_proc(
+        tmp_path,
+        {
+            "1": b"WINEPREFIX=relative/path\0",
+            "2": b"STEAM_COMPAT_DATA_PATH=\0",
+            "3": b"WINEPREFIX=/abs/prefix\0",
+        },
+    )
+    (proc / "4").mkdir()  # no environ file, like a vanished process
+    assert deletion_module.active_compat_paths(proc) == {Path("/abs/prefix")}
