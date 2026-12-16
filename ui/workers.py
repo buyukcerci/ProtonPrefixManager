@@ -301,7 +301,7 @@ class OpenFolderSignals(QObject):
 
 
 class OpenFolderWorker(QRunnable):
-    """Opens one folder off-thread; open_folder may block up to its timeout."""
+    """Opens one folder off-thread; open_folder waits up to its short grace period."""
 
     def __init__(self, path: Path) -> None:
         super().__init__()

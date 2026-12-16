@@ -2,10 +2,14 @@
 
 Only directory paths that currently exist are ever launched, the resolved
 absolute path is always passed as a single argv element (never through a
-shell), and a real launcher failure (the opener ran and exited non-zero or
-timed out) is surfaced instead of being retried silently on the next
+shell), and a real launcher failure (the opener exited non-zero right
+away) is surfaced instead of being retried silently on the next
 candidate. An opener that cannot even be executed counts as unavailable,
 so the next candidate is tried.
+
+The opener runs detached in its own session with stdio on /dev/null. It
+gets a short grace period to fail; after that it is left running, since
+some openers stay alive as long as the file manager window they started.
 """
 
 from __future__ import annotations
@@ -18,7 +22,9 @@ from pathlib import Path
 
 OPENERS = ("xdg-open", "nautilus", "dolphin", "thunar", "nemo")
 
-OPENER_TIMEOUT_SECONDS = 10
+# How long to wait for an opener that fails at once. A launcher still
+# running after this counts as opened and is never killed.
+OPENER_GRACE_SECONDS = 2.0
 
 
 class OpenStatus(StrEnum):
@@ -68,8 +74,6 @@ def open_folder(path: Path) -> OpenResult:
             error = _run_opener([name, str(resolved)])
         except FileNotFoundError:
             continue
-        except subprocess.TimeoutExpired as exc:
-            return OpenResult(path=resolved, status=OpenStatus.LAUNCH_FAILED, error=str(exc))
         except OSError as exc:
             # Could not exec this opener (EACCES, ENOEXEC, ...); try the next one.
             exec_error = f"{name}: {exc}"
@@ -83,11 +87,21 @@ def open_folder(path: Path) -> OpenResult:
 
 
 def _run_opener(argv: list[str]) -> str | None:
-    """Run the opener argv list without a shell; None on success."""
-    completed = subprocess.run(
-        argv, check=False, timeout=OPENER_TIMEOUT_SECONDS, capture_output=True
+    """Start the opener argv list without a shell; None on success.
+
+    The process is detached and its output discarded, so a file manager
+    that keeps running is neither blocked on a full pipe nor killed.
+    Only an exit with a non-zero code inside the grace period is an error.
+    """
+    process = subprocess.Popen(
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
     )
-    if completed.returncode == 0:
+    try:
+        returncode = process.wait(timeout=OPENER_GRACE_SECONDS)
+    except subprocess.TimeoutExpired:
         return None
-    stderr = completed.stderr.decode(errors="replace").strip()
-    return f"exit {completed.returncode}: {stderr}" if stderr else f"exit {completed.returncode}"
+    return None if returncode == 0 else f"exit {returncode}"

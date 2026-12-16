@@ -1,8 +1,8 @@
-"""Unit tests for core.opener (subprocess boundary fully mocked)."""
+"""Unit tests for core.opener (mostly mocked; a few start real short processes)."""
 
 from __future__ import annotations
 
-import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -115,13 +115,25 @@ def test_nonzero_exit_is_launch_failed(tmp_path: Path, which, run_opener) -> Non
     assert result.error == "exit 1: cannot open"
 
 
-def test_timeout_is_launch_failed(tmp_path: Path, which, run_opener) -> None:
-    _, outcomes = run_opener
-    which["xdg-open"] = "/usr/bin/xdg-open"
-    outcomes[0] = subprocess.TimeoutExpired(cmd="xdg-open", timeout=10)
-    result = open_folder(tmp_path)
-    assert result.status is OpenStatus.LAUNCH_FAILED
-    assert result.error is not None
+def test_run_opener_leaves_long_running_opener_alive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A file manager that stays open must count as opened and must not be
+    # killed when the grace period ends.
+    monkeypatch.setattr(opener_module, "OPENER_GRACE_SECONDS", 0.2)
+    marker = tmp_path / "done"
+    script = f"sleep 1; touch {marker}"
+    assert opener_module._run_opener(["sh", "-c", script]) is None
+    deadline = time.monotonic() + 5
+    while not marker.exists() and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert marker.exists()
+
+
+def test_run_opener_does_not_capture_output() -> None:
+    # A chatty opener must not block on a pipe nobody reads.
+    script = "head -c 1000000 /dev/zero; exit 0"
+    assert opener_module._run_opener(["sh", "-c", script]) is None
 
 
 def test_can_open_true_false(tmp_path: Path) -> None:
