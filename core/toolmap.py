@@ -57,6 +57,20 @@ def load_tool_mapping(
 ) -> tuple[dict[int, str], list[ToolMapError]]:
     """Load and merge tool mappings from each root in order.
 
+    See load_tool_mapping_with_roots for the rules.
+    """
+    mapping, errors, _ = load_tool_mapping_with_roots(roots)
+    return mapping, errors
+
+
+def load_tool_mapping_with_roots(
+    roots: Sequence[Any],
+) -> tuple[dict[int, str], list[ToolMapError], set[Path]]:
+    """Load and merge tool mappings, also returning the contributing roots.
+
+    The third value matches contributing_roots(roots) but comes from the
+    same single read of each config.vdf.
+
     Each root contributes <root>/config/config.vdf. Roots may be SteamRoot
     records or plain paths. Files are read with utf-8-sig through a
     bounded, no-follow reader. The first occurrence of an AppID wins, so
@@ -75,6 +89,7 @@ def load_tool_mapping(
     """
     merged: dict[int, str] = {}
     errors: list[ToolMapError] = []
+    contributing: set[Path] = set()
     found_any = False
     for root in roots:
         config_path = _config_path_for(root)
@@ -106,11 +121,13 @@ def load_tool_mapping(
         except ToolMapParseError as exc:
             errors.append(ToolMapError(path=config_path, message=str(exc)))
             continue
+        base = root.path if hasattr(root, "path") else root
+        contributing.add(Path(str(base)).resolve(strict=False))
         for app_id, tool in parsed.items():
             merged.setdefault(app_id, tool)
     if roots and not found_any:
         errors.append(ToolMapError(path=None, message="no compatibility tool mapping found"))
-    return merged, errors
+    return merged, errors, contributing
 
 
 def tool_name_for(mapping: Mapping[int, str], app_id: int) -> str:

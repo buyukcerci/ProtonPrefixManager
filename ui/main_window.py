@@ -67,7 +67,13 @@ from core.scanner import (
     refresh_needed,
 )
 from core.shaders import ShaderCache
-from core.toolmap import ToolMapError, contributing_roots, load_tool_mapping, tool_name_for
+from core.toolmap import (
+    ToolMapError,
+    contributing_roots,
+    load_tool_mapping,
+    load_tool_mapping_with_roots,
+    tool_name_for,
+)
 from core.tools import (
     SYSTEM_TOOLS_DIR,
     EnumerationWarning,
@@ -113,6 +119,7 @@ from ui.table import (
 )
 from ui.workers import (
     DeletionWorker,
+    DiscoveryExtras,
     DiscoveryWorker,
     OpenFolderWorker,
     ScanWorker,
@@ -1147,7 +1154,9 @@ class MainWindow(QMainWindow):
         self._discovery_errors.clear()
         self._tool_errors.clear()
         self._update_warning_indicator()
-        worker = DiscoveryWorker(self._config.custom_roots, epoch)
+        worker = DiscoveryWorker(
+            self._config.custom_roots, epoch, size_cache=self._config.size_cache
+        )
         self._workers.add(worker)
         worker.signals.finished.connect(
             lambda payload, ep, w=worker: self._on_discovery_finished(payload, ep, w)
@@ -1177,14 +1186,31 @@ class MainWindow(QMainWindow):
         if not has_discovery_crash:
             self._config.steam_roots = [str(root.path) for root in result.roots]
         self._libraries = list(result.libraries)
-        self._tool_mapping, self._tool_errors = load_tool_mapping(self._roots)
-        self._contributing_roots = contributing_roots(self._roots)
+        # The worker does the disk reads below off-thread; a run fed without
+        # a worker (or whose follow-up step failed) does them here instead.
+        extras: DiscoveryExtras | None = getattr(worker, "extras", None)
+        if extras is not None:
+            self._tool_mapping = dict(extras.tool_mapping)
+            self._tool_errors = list(extras.tool_errors)
+            self._contributing_roots = set(extras.contributing_roots)
+            tools = list(extras.tools)
+            enumeration_warnings: list[EnumerationWarning] = list(extras.enumeration_warnings)
+            symlinked = list(extras.symlinked_paths)
+            tool_used_by = dict(extras.used_by)
+        else:
+            (
+                self._tool_mapping,
+                self._tool_errors,
+                self._contributing_roots,
+            ) = load_tool_mapping_with_roots(self._roots)
+            tools, enumeration_warnings = enumerate_tools(self._roots, self._libraries)
+            symlinked = symlinked_compatdata_paths(self._libraries)
+            tool_used_by = used_by(tools, self._tool_mapping)
         self._model.set_tool_provider(self._tool_for)
-        tools, enumeration_warnings = enumerate_tools(self._roots, self._libraries)
         self._enumeration_warnings = list(enumeration_warnings)
         # Prefix enumeration and deletion refuse symlinked steamapps or
         # compatdata directories; say so instead of showing an empty library.
-        for link in symlinked_compatdata_paths(self._libraries):
+        for link in symlinked:
             message = "symlinked Steam directory: its prefixes are listed read-only"
             if link.name == "steamapps":
                 message += " and its shader caches are not listed"
@@ -1203,9 +1229,7 @@ class MainWindow(QMainWindow):
         # A failed mapping load must not mark tools unused, so the model
         # and the overview classify by usage_known instead.
         usage_known = not self._tool_errors
-        self._tools_model.set_items(
-            tools, used_by(tools, self._tool_mapping), prefix_names, usage_known=usage_known
-        )
+        self._tools_model.set_items(tools, tool_used_by, prefix_names, usage_known=usage_known)
         self._all_tools = list(tools)
         self._apply_tools_filter()
         if tools:
@@ -1229,14 +1253,22 @@ class MainWindow(QMainWindow):
         store = Store()
         store.merge(prefixes)
         for prefix in prefixes:
-            cached = load_cached(self._config.size_cache, prefix, key=self._cache_key_for(prefix))
+            if extras is not None:
+                cached = extras.cached.get(prefix_key(prefix))
+            else:
+                cached = load_cached(
+                    self._config.size_cache, prefix, key=self._cache_key_for(prefix)
+                )
             if cached is not None:
                 store.upsert(cached)
         self._store = store
         self._model.set_store(store)
-        self._disk_capacity = storage_capacity(
-            [library.path for library in self._libraries]
-        ).total_bytes
+        if extras is not None:
+            self._disk_capacity = extras.disk_capacity
+        else:
+            self._disk_capacity = storage_capacity(
+                [library.path for library in self._libraries]
+            ).total_bytes
         self._refresh_overview()
 
         if not result.roots:
@@ -1256,11 +1288,16 @@ class MainWindow(QMainWindow):
             return
         self._apply_sort()
 
+        # With extras, a prefix still NOT_SCANNED had no fresh cache entry,
+        # which is exactly what refresh_needed would check again on disk.
         pending = [
             prefix
             for prefix in store.prefixes
             if prefix.scan_status is ScanStatus.NOT_SCANNED
-            and refresh_needed(self._config.size_cache, prefix, key=self._cache_key_for(prefix))
+            and (
+                extras is not None
+                or refresh_needed(self._config.size_cache, prefix, key=self._cache_key_for(prefix))
+            )
         ]
         if not pending:
             self._save_config()

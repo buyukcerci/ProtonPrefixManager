@@ -754,3 +754,63 @@ def test_shader_enumeration_worker_finished_barrier_on_exception(
     worker.signals.finished.connect(lambda payload, epoch: emitted.append((payload, epoch)))
     worker.run()
     assert emitted == [(([], []), 23)]
+
+
+def test_discovery_worker_builds_extras_off_thread(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from datetime import UTC, datetime, timedelta
+
+    from core.scanner import save_cached
+
+    home, compatdata = _fixture_home(tmp_path)
+    root = home / ".local" / "share" / "Steam"
+    (root / "compatibilitytools.d" / "GE-Proton9-1").mkdir(parents=True)
+    (root / "config").mkdir()
+    (root / "config" / "config.vdf").write_text(
+        '"CompatToolMapping"\n{\n"480" "GE-Proton9-1"\n}\n', encoding="utf-8"
+    )
+    monkeypatch.setattr("pathlib.Path.home", lambda: home)
+    prefix = Prefix(
+        app_id=480,
+        name="x",
+        prefix_type=PrefixType.STEAM,
+        path=compatdata / "480",
+        library=str(root),
+        size_bytes=123,
+        last_scanned=datetime.now(UTC) + timedelta(minutes=1),
+    )
+    size_cache: dict[str, dict] = {}
+    save_cached(size_cache, prefix)
+    worker = DiscoveryWorker([], epoch=3, size_cache=size_cache)
+    worker.run()
+    extras = worker.extras
+    assert extras is not None
+    assert extras.tool_errors == []
+    assert extras.tool_mapping == {480: "GE-Proton9-1"}
+    assert [tool.path.name for tool in extras.tools] == ["GE-Proton9-1"]
+    assert list(extras.used_by.values()) == [[480]]
+    assert extras.contributing_roots == {root.resolve()}
+    [cached] = extras.cached.values()
+    assert cached.size_bytes == 123
+
+
+def test_discovery_worker_extras_failure_leaves_none(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from ui import workers as workers_module
+
+    home, _ = _fixture_home(tmp_path)
+    monkeypatch.setattr("pathlib.Path.home", lambda: home)
+
+    def boom(*args: object, **kwargs: object) -> object:
+        raise RuntimeError("simulated")
+
+    monkeypatch.setattr(workers_module, "enumerate_tools", boom)
+    worker = DiscoveryWorker([], epoch=4)
+    events: list[object] = []
+    worker.signals.finished.connect(lambda payload, ep: events.append(payload))
+    worker.run()
+    assert worker.extras is None
+    (_, prefixes) = events[0]
+    assert [prefix.app_id for prefix in prefixes] == [480]

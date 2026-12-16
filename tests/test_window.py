@@ -2407,3 +2407,44 @@ def test_orphan_review_handoff_keeps_selection_while_deleting(qtbot, isolated_en
         assert {p.app_id for p in window._store.selected()} == {10}
     finally:
         window._deleting = False
+
+
+def test_discovery_with_worker_extras_does_no_disk_reads_on_ui_thread(
+    qtbot, isolated_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from ui import main_window as main_window_module
+    from ui.workers import DiscoveryWorker
+
+    root = isolated_env / ".local" / "share" / "Steam"
+    (root / "steamapps" / "compatdata" / "480").mkdir(parents=True)
+    (root / "compatibilitytools.d" / "GE-Proton9-1").mkdir(parents=True)
+    (root / "config").mkdir()
+    (root / "config" / "config.vdf").write_text(
+        '"CompatToolMapping"\n{\n"480" "GE-Proton9-1"\n}\n', encoding="utf-8"
+    )
+    window = MainWindow(auto_start=False)
+    qtbot.addWidget(window)
+    worker = DiscoveryWorker([], window._epoch, size_cache={})
+    payloads: list[object] = []
+    worker.signals.finished.connect(lambda payload, ep: payloads.append(payload))
+    worker.run()
+    assert worker.extras is not None
+
+    def forbidden(*args: object, **kwargs: object) -> object:
+        raise AssertionError("disk read on the UI thread")
+
+    for name in (
+        "load_tool_mapping_with_roots",
+        "enumerate_tools",
+        "symlinked_compatdata_paths",
+        "storage_capacity",
+        "load_cached",
+        "refresh_needed",
+    ):
+        monkeypatch.setattr(main_window_module, name, forbidden)
+    monkeypatch.setattr(main_window_module.QThreadPool.globalInstance(), "start", lambda w: None)
+    window._on_discovery_finished(payloads[0], window._epoch, worker)
+    assert [tool.path.name for tool in window._tools_model._tools] == ["GE-Proton9-1"]
+    assert window._tools_model.used == {str(worker.extras.tools[0].path)}
+    assert window._store is not None
+    assert [prefix.app_id for prefix in window._store.prefixes] == [480]
