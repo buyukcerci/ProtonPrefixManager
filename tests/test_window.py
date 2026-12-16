@@ -1856,6 +1856,26 @@ def test_close_event_increments_epoch(qtbot) -> None:
     assert window._epoch == initial_epoch + 1
 
 
+def test_close_is_refused_while_deleting(qtbot) -> None:
+    from PySide6.QtGui import QCloseEvent
+
+    window = MainWindow(auto_start=False)
+    qtbot.addWidget(window)
+    initial_epoch = window._epoch
+    window._deleting = True
+    event = QCloseEvent()
+    window.closeEvent(event)
+    assert not event.isAccepted()
+    assert window._epoch == initial_epoch
+    assert "Deletion in progress" in window._status.currentMessage()
+
+    window._deleting = False
+    event = QCloseEvent()
+    window.closeEvent(event)
+    assert event.isAccepted()
+    assert window._epoch == initial_epoch + 1
+
+
 def test_failed_mapping_marks_tools_unknown(qtbot, isolated_env, monkeypatch) -> None:
     from core.toolmap import ToolMapError
     from ui import main_window as main_window_module
