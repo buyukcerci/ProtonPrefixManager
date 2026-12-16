@@ -584,6 +584,7 @@ def test_fd_enumeration_matches_expected_tool_fields(tmp_path: Path) -> None:
             size_bytes=0,
             name_unverified=False,
             dev_ino=(entry_identity.st_dev, entry_identity.st_ino),
+            internal_names=("GE-Proton9-1",),
         )
     ]
 
@@ -1240,3 +1241,51 @@ def test_iter_delete_tools_yields_before_later_targets_run(
     assert len(trash_calls) == 1
     assert next(results).status is DeletionStatus.DELETED
     assert len(trash_calls) == 2
+
+
+STL_TOOL_VDF = """
+"compatibilitytools"
+{
+  "compat_tools"
+  {
+    "Proton-stl"
+    {
+      "install_path" "."
+      "display_name" "Steam Tinker Launch"
+      "from_oslist" "windows"
+      "to_oslist" "linux"
+    }
+  }
+}
+"""
+
+
+def test_parse_compat_tool_returns_internal_names() -> None:
+    assert tools_module.parse_compat_tool(STL_TOOL_VDF) == (
+        "Steam Tinker Launch",
+        ("Proton-stl",),
+    )
+
+
+def test_used_matches_internal_name(tmp_path: Path) -> None:
+    # Steam writes the compat_tools key into CompatToolMapping; here it
+    # differs from both the directory name and the display name.
+    root = _make_root(tmp_path)
+    _write_tool(root.path / "compatibilitytools.d", "SteamTinkerLaunch", vdf_text=STL_TOOL_VDF)
+    _write_mapping(root.path, _mapping_entry(480, "Proton-stl"))
+    mapping, _ = load_tool_mapping([root])
+    tools = _enumerate([root], [])
+    assert tools[0].internal_names == ("Proton-stl",)
+    used = used_by(tools, mapping)
+    assert used == {str(tools[0].path): [480]}
+    assert tool_category(tools[0], set(used), usage_known=True) is ToolCategory.USED
+
+
+def test_steam_default_entry_locks_tool(tmp_path: Path) -> None:
+    # A default chosen in Steam's settings is stored under AppID 0.
+    root = _make_root(tmp_path)
+    _write_tool(root.path / "compatibilitytools.d", "GE-Proton9-1")
+    _write_mapping(root.path, _mapping_entry(0, "GE-Proton9-1"))
+    mapping, _ = load_tool_mapping([root])
+    tools = _enumerate([root], [])
+    assert used_by(tools, mapping) == {str(tools[0].path): [0]}

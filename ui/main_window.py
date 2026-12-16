@@ -312,7 +312,10 @@ class ToolTableModel(SizedCheckableModel[Tool]):
             parts: list[str] = []
             for app_id in app_ids:
                 name = self._names.get(app_id)
-                if name:
+                if app_id == 0:
+                    # Steam stores the default from its settings under AppID 0.
+                    parts.append("Steam default for other games")
+                elif name:
                     parts.append(f"{sanitize_display(name, limit=None)} ({app_id})")
                 else:
                     parts.append(f"AppID {app_id}")

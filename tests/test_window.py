@@ -732,7 +732,7 @@ def test_used_tool_tooltip_lists_games(qtbot, isolated_env: Path) -> None:
     config_dir = root / "config"
     config_dir.mkdir(parents=True, exist_ok=True)
     (config_dir / "config.vdf").write_text(
-        '"CompatToolMapping"\n{\n"700" "UsedBuild"\n"999" "UsedBuild"\n}\n',
+        '"CompatToolMapping"\n{\n"0" "UsedBuild"\n"700" "UsedBuild"\n"999" "UsedBuild"\n}\n',
         encoding="utf-8",
     )
     window._on_discovery_finished((result, prefixes), window._epoch)
@@ -742,6 +742,8 @@ def test_used_tool_tooltip_lists_games(qtbot, isolated_env: Path) -> None:
         model.index(rows["UsedBuild"], _TOOL_NAME_COLUMN), Qt.ItemDataRole.ToolTipRole
     )
     assert tooltip is not None
+    assert "Steam default for other games" in tooltip
+    assert "AppID 0" not in tooltip
     assert "Game 700 (700)" in tooltip
     assert "AppID 999" in tooltip
     assert str(used_dir.resolve()) in tooltip

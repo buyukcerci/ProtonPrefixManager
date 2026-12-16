@@ -4,14 +4,15 @@ Custom tools come from each root's compatibilitytools.d directory and
 Steam-managed tools come from each library's steamapps/common directory
 under names starting with Proton or SteamLinuxRuntime. System-wide tools
 from the fixed system tool directory enumerate as read-only rows as
-well. Custom tools are writable and all other sources are read-only. A tool
-counts as used when its directory name or
-display name matches a value in the CompatToolMapping mapping. Games
-that run on the Steam default with no override cannot be resolved to a
-tool name, so default-served tools may read as unused. Built-in defaults
-live in the read-only set, so the read-only rule keeps them safe
-regardless. Duplicate rows collapse on resolved path with the first
-occurrence winning, matching prefix enumeration. When a tool's
+well. Custom tools are writable and all other sources are read-only. A
+tool counts as used when its directory name, display name, or internal
+name (the key under compat_tools in compatibilitytool.vdf, which is what
+Steam writes into CompatToolMapping) matches a value in the mapping.
+Steam records a default chosen in its settings under AppID 0, so a
+custom tool picked as the default reads as used too. Without that entry
+Steam falls back to a built-in build, which lives in the read-only set.
+Duplicate rows collapse on resolved path with the first occurrence
+winning, matching prefix enumeration. When a tool's
 compatibilitytool.vdf exists but cannot be read or parsed, the display
 name is unknown, so the tool is marked unverified and never classifies
 as reclaimable. Each root's compatibilitytools.d and each library's
@@ -114,6 +115,10 @@ class Tool:
     the first occurrence wins. Filesystems like overlayfs or network
     mounts can report shifting device or inode values across operations;
     such false positives fail closed by rejecting the deletion.
+
+    internal_names holds the keys under compat_tools in the tool's
+    compatibilitytool.vdf. Steam stores this key, not the display name or
+    the directory name, in CompatToolMapping, so usage matching needs it.
     """
 
     name: str
@@ -123,6 +128,7 @@ class Tool:
     size_bytes: int = 0
     name_unverified: bool = False
     dev_ino: tuple[int, int] | None = None
+    internal_names: tuple[str, ...] = ()
 
 
 @dataclass(slots=True)
@@ -148,6 +154,18 @@ def parse_compat_tool_text(text: str) -> str:
     raises CompatToolParseError and the caller falls back to the
     directory name.
     """
+    return parse_compat_tool(text)[0]
+
+
+def parse_compat_tool(text: str) -> tuple[str, tuple[str, ...]]:
+    """Return the display name and internal names from compatibilitytool.vdf.
+
+    The internal names are the keys of the entries under compat_tools,
+    stripped, in file order. Steam writes such a key into
+    CompatToolMapping when a game uses the tool. The display name comes
+    from the first entry and may be empty. Unparsable text raises
+    CompatToolParseError.
+    """
     try:
         data = vdf.loads(text)
     except (TypeError, ValueError, SyntaxError, RecursionError) as exc:
@@ -158,8 +176,8 @@ def parse_compat_tool_text(text: str) -> str:
         raise CompatToolParseError("no parsable content")
     block = _find_compat_block(data)
     if block is None:
-        return ""
-    return _read_tool_entry(block)
+        return "", ()
+    return _read_tool_entry(block), _internal_names(block)
 
 
 def enumerate_tools(
@@ -202,6 +220,9 @@ def enumerate_tools(
             else:
                 existing.read_only = existing.read_only or tool.read_only
                 existing.name_unverified = existing.name_unverified or tool.name_unverified
+                existing.internal_names = tuple(
+                    dict.fromkeys((*existing.internal_names, *tool.internal_names))
+                )
         for warning in new_warnings:
             key = str(warning.path)
             if key not in seen_warnings:
@@ -270,11 +291,13 @@ def used_by(
 ) -> dict[str, list[int]]:
     """Map resolved tool paths to the sorted AppIDs selecting them.
 
-    Matching is exact on stripped strings against both the install
-    directory name and the display name. Tools with no selecting AppID
-    are absent from the result. Mapping values hold display names only,
-    so exact per-path resolution is impossible. Distinct installs that
-    share one selected display name all stay locked.
+    Matching is exact on stripped strings against the install directory
+    name, the display name, and every internal name from the tool's
+    compatibilitytool.vdf. Steam writes the internal name into the
+    mapping; the other two catch hand-edited configs and older layouts.
+    Tools with no selecting AppID are absent from the result. A mapping
+    value names a tool, not an install path, so distinct installs that
+    share one selected name all stay locked.
     """
     by_value: dict[str, list[int]] = {}
     for app_id, value in mapping.items():
@@ -285,7 +308,7 @@ def used_by(
     for tool in tools:
         app_ids: set[int] = set()
         # Same-name installs share one mapping value, so all of them stay locked.
-        for candidate in (tool.path.name, tool.name.strip()):
+        for candidate in (tool.path.name, tool.name.strip(), *tool.internal_names):
             if candidate:
                 app_ids.update(by_value.get(candidate, ()))
         if app_ids:
@@ -325,11 +348,12 @@ def _read_tool_vdf(vdf_path: Path) -> tuple[str | None, bool]:
 
 def _custom_tool(entry: Path, root: Path, *, read_only: bool = False) -> Tool:
     name = entry.name
+    internal: tuple[str, ...] = ()
     vdf_path = entry / TOOL_FILE
     text, unverified = _read_tool_vdf(vdf_path)
     if text is not None:
         try:
-            display = parse_compat_tool_text(text)
+            display, internal = parse_compat_tool(text)
         except CompatToolParseError:
             unverified = True
         else:
@@ -340,6 +364,7 @@ def _custom_tool(entry: Path, root: Path, *, read_only: bool = False) -> Tool:
         root=root,
         read_only=read_only,
         name_unverified=unverified,
+        internal_names=internal,
     )
 
 
@@ -545,6 +570,16 @@ def _find_compat_block(data: Mapping[str, object]) -> dict[str, object] | None:
 
 def _normalize(key: str) -> str:
     return key.casefold().replace("_", "").replace(" ", "")
+
+
+def _internal_names(block: Mapping[str, object]) -> tuple[str, ...]:
+    names: list[str] = []
+    for key, value in block.items():
+        if isinstance(key, str) and isinstance(value, dict):
+            stripped = key.strip()
+            if stripped and stripped not in names:
+                names.append(stripped)
+    return tuple(names)
 
 
 def _read_tool_entry(block: Mapping[str, object]) -> str:
