@@ -1,5 +1,7 @@
 # Proton Prefix Manager
 
+[Install](https://github.com/buyukcerci/ProtonPrefixManager/blob/development/docs/install.md) · [Using it](https://github.com/buyukcerci/ProtonPrefixManager/blob/development/docs/usage.md) · [Before you delete](https://github.com/buyukcerci/ProtonPrefixManager/blob/development/docs/safety.md) · [Similar tools](https://github.com/buyukcerci/ProtonPrefixManager/blob/development/docs/similar-tools.md) · [Development](https://github.com/buyukcerci/ProtonPrefixManager/blob/development/docs/development.md)
+
 A small Linux desktop app that shows how much disk space Steam's Proton
 prefixes, Proton versions and shader caches are using, and lets you move the
 ones you don't need to the trash.
