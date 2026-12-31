@@ -1,3 +1,5 @@
+[Proton Prefix Manager](../README.md) · [Install](install.md) · **Using it** · [Before you delete](safety.md) · [Similar tools](similar-tools.md) · [Development](development.md)
+
 # Using it
 
 1. Start the app. It looks for Steam in `~/.local/share/Steam`,

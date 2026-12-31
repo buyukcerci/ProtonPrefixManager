@@ -1,3 +1,5 @@
+[Proton Prefix Manager](../README.md) · **Install** · [Using it](usage.md) · [Before you delete](safety.md) · [Similar tools](similar-tools.md) · [Development](development.md)
+
 # Install
 
 You need Linux and Python 3.11 or newer.

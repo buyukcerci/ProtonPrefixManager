@@ -1,3 +1,5 @@
+[Proton Prefix Manager](../README.md) · [Install](install.md) · [Using it](usage.md) · [Before you delete](safety.md) · [Similar tools](similar-tools.md) · **Development**
+
 # Development
 
 Requires Python 3.11+.

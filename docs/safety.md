@@ -1,3 +1,5 @@
+[Proton Prefix Manager](../README.md) · [Install](install.md) · [Using it](usage.md) · **Before you delete** · [Similar tools](similar-tools.md) · [Development](development.md)
+
 # Before you delete anything
 
 ## A prefix can hold save files
